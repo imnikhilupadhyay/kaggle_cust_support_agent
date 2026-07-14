@@ -1,0 +1,39 @@
+[project]
+name = "kaggle-cust-support-agent"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = [
+    "chromadb>=1.5.9",
+    "fastapi>=0.139.0",
+    "ipykernel>=7.3.0",
+    "langchain>=1.3.13",
+    "langchain-chroma>=1.1.0",
+    "langchain-core>=1.4.8",
+    "langchain-openai>=1.3.3",
+    "langgraph>=1.2.8",
+    "langgraph-checkpoint-redis>=0.5.0",
+    "matplotlib>=3.11.0",
+    "pandas>=3.0.3",
+    "pydantic>=2.13.4",
+    "pygraphviz>=2.0",
+    "python-dotenv>=1.2.2",
+    "uvicorn>=0.51.0",
+]
+
+[project.scripts]
+# syntax: command_name = "filename:function_name"
+run-loader = "scripts.db_script:create_db"
+# uv run run-loader
+
+[tool.hatch.build.targets.wheel]
+# Tell Hatch exactly which python file needs to be packed
+include = [
+    "create_db.py",
+    "configs/"
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
