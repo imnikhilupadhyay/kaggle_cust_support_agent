@@ -5,11 +5,12 @@ from langgraph.types import Command
 from configs.logger import setup_logger
 from workflow.state_graph import AgentState
 from workflow.prompts import general_prompt_template, synthesizer_prompt_template, ticket_prompt_template
-from langchain_core.prompts import ChatPromptTemplate
+from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 from workflow.utility import get_runtime
 from langchain_core.messages import HumanMessage, AIMessage, ToolMessage
 from langgraph.graph import END
 from workflow.tools import ticket_tool
+from langchain_core.output_parsers import StrOutputParser
 
 logger = setup_logger("agents")
 
@@ -22,7 +23,9 @@ def custom_tools_call(state: AgentState, config: RunnableConfig) -> Command[Lite
     if getattr(last_message, "tool_calls", None):
 
         for tool_call in last_message.tool_calls:
-            if tool_call["name"] == "ticket_tool":
+            if tool_call["name"] != "ticket_tool":
+                continue
+            elif tool_call["name"] == "ticket_tool":
                 
                 logger.debug(f"Directly invoking ticket_tool with app vector store instance")
                 
@@ -32,12 +35,16 @@ def custom_tools_call(state: AgentState, config: RunnableConfig) -> Command[Lite
                 })
 
                 tool_messages.append(
-                    ToolMessage(content=str(retrieved_result), tool_call_id=tool_call["id"])
+                    ToolMessage(
+                        content=str(retrieved_result),
+                        tool_call_id=tool_call["id"],
+                        name=tool_call["name"],
+                    )
                 )
         
         return Command(
             update={
-                "messages": [tool_messages]
+                "messages": tool_messages
             },
             goto="ticket_search_agent"
         )
@@ -46,17 +53,30 @@ def general_agent(state: AgentState, config: RunnableConfig) -> Command[Literal[
     """The General Agent, asnwers follow-up questions"""
 
     query = state["query"]
-    PROMPT = ChatPromptTemplate.from_template(general_prompt_template)
+    messages = state["messages"]
+
+    PROMPT = ChatPromptTemplate.from_messages(
+        [
+            ("system", general_prompt_template),
+            MessagesPlaceholder(variable_name="messages"),
+        ]
+    )
+
+    if not messages:
+        messages = []
 
     logger.info("General Agent")
 
     llm, _, _ = get_runtime(config)
 
-    response = (PROMPT | llm).invoke(query)
+    response = (PROMPT | llm | StrOutputParser()).invoke({
+        "query": query,
+        "messages": messages
+    })
 
     return Command(
         update={
-            "final_answer": response.content,
+            "final_answer": response,
             "messages": [HumanMessage(query), AIMessage(response)]
         },
         goto=END
@@ -68,7 +88,14 @@ def ticket_search_agent(state: AgentState, config: RunnableConfig) -> Command[Li
     """Agent, which checks for the information in the retrieved doc to generate the answer"""
 
     query = state["query"]
-    PROMPT = ChatPromptTemplate.from_template(ticket_prompt_template)
+    messages = state.get("messages", [])
+
+    PROMPT = ChatPromptTemplate.from_messages(
+        [
+            ("system", ticket_prompt_template),
+            MessagesPlaceholder(variable_name="messages"),
+        ]
+    )
 
     logger.info("Ticket Agent")
 
@@ -80,14 +107,23 @@ def ticket_search_agent(state: AgentState, config: RunnableConfig) -> Command[Li
         # tool_choice="ticket_tool"  # Forces the model to execute the tool
     )
 
-    response = (PROMPT | llm_with_tools).invoke(query)
+    if not messages:
+        messages = [
+            HumanMessage(content=state["query"])
+        ]
 
-    if getattr(response.content, "tool_calls", None):
+    response = (PROMPT | llm_with_tools).invoke({
+        "query": query,
+        "messages": messages # This helps agent to know, it has a tool response in the state
+    })
+
+    if response.tool_calls:
         logger.debug("Tool call deteched")
 
+        
         for tool_call in response.tool_calls:
             tool_name = tool_call["name"]
-            logger.deug(f"The LLM wants to call the tool: {tool_name}")
+            logger.debug(f"The LLM wants to call the tool: {tool_name}")
 
         return Command(
             update={
@@ -98,7 +134,7 @@ def ticket_search_agent(state: AgentState, config: RunnableConfig) -> Command[Li
     
     return Command(
         update={
-            "messages": [response.content]
+            "messages": [response]
         },
         goto="synthesizer"
     )
@@ -115,15 +151,15 @@ def synthesizer_agent(state: AgentState, config: RunnableConfig) -> Command[Lite
 
     logger.info("Synthesizer Agent")
 
-    response = (PROMPT | llm).invoke({
+    response = (PROMPT | llm | StrOutputParser()).invoke({
         "query": query,
         "docs": retrieved_docs
     })
 
     return Command(
         update={
-            "final_answer": response.content,
-            "messages": [response]
+            "final_answer": response,
+            "messages": [HumanMessage(query), AIMessage(response)]
         },
         goto=END
     )

@@ -14,19 +14,18 @@ def ticket_tool(query: str, vs: Annotated[Chroma, InjectedToolArg]) -> str: # In
 
     logger.debug("Calling ticketing tool")
 
-    retriever = vs.as_retriever(
-        search_type="similarity",
-        search_kwargs={"k":3}
-    )
+    docs = vs.similarity_search(query, k=3)
 
-    response = retriever.invoke(query)
+    if not docs:
+        return "NOT_FOUND"
 
-    if not response:
-        return "No supported or similar docs found in the database."
+    sections = []
 
-    logger.debug(f"Retrieved docs: {len(response)}")
+    for index, doc in enumerate(docs, start=1):
+        sections.append(
+            f"Document {index}\n"
+            f"Content: {doc.page_content}\n"
+            f"Metadata: {doc.metadata}"
+        )
 
-    for i, doc in enumerate(response):
-            results += f"Doc {i}: \n{doc.page_content}\n\n"
-
-    return response
+    return "\n\n".join(sections)
